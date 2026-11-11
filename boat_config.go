@@ -19,13 +19,13 @@ type Config struct {
 	MovementSensor string  `json:"movement_sensor"`
 }
 
-func (cfg *Config) Validate(path string) ([]string, error) {
+func (cfg *Config) Validate(path string) ([]string, []string, error) {
 	if cfg.WidthMM <= 0 {
-		return nil, utils.NewConfigValidationFieldRequiredError(path, "width_mm")
+		return nil, nil, utils.NewConfigValidationFieldRequiredError(path, "width_mm")
 	}
 
 	if cfg.LengthMM <= 0 {
-		return nil, utils.NewConfigValidationFieldRequiredError(path, "length_mm")
+		return nil, nil, utils.NewConfigValidationFieldRequiredError(path, "length_mm")
 	}
 
 	var deps []string
@@ -38,7 +38,7 @@ func (cfg *Config) Validate(path string) ([]string, error) {
 		deps = append(deps, m.Name)
 	}
 
-	return deps, nil
+	return deps, nil, nil
 }
 
 func (cfg *Config) maxWeights() motorWeights {

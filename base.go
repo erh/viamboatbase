@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/edaniels/golog"
 	"github.com/golang/geo/r3"
 	"go.uber.org/multierr"
 	"go.viam.com/utils"
@@ -15,6 +14,7 @@ import (
 	"go.viam.com/rdk/components/base"
 	"go.viam.com/rdk/components/motor"
 	"go.viam.com/rdk/components/movementsensor"
+	"go.viam.com/rdk/logging"
 	"go.viam.com/rdk/operation"
 	"go.viam.com/rdk/resource"
 	"go.viam.com/rdk/spatialmath"
@@ -28,7 +28,7 @@ const pidLoopTime = time.Millisecond * 500
 func init() {
 	boatComp := resource.Registration[base.Base, *Config]{
 		Constructor: func(
-			ctx context.Context, deps resource.Dependencies, conf resource.Config, logger golog.Logger,
+			ctx context.Context, deps resource.Dependencies, conf resource.Config, logger logging.Logger,
 		) (base.Base, error) {
 			return createBoat(deps, conf, logger)
 		},
@@ -36,7 +36,7 @@ func init() {
 	resource.RegisterComponent(base.API, Model, boatComp)
 }
 
-func createBoat(deps resource.Dependencies, conf resource.Config, logger golog.Logger) (base.LocalBase, error) {
+func createBoat(deps resource.Dependencies, conf resource.Config, logger logging.Logger) (base.Base, error) {
 	newConf, err := resource.NativeConfig[*Config](conf)
 	if err != nil {
 		return nil, err
@@ -104,7 +104,7 @@ type boat struct {
 	cancel    context.CancelFunc
 	waitGroup sync.WaitGroup
 
-	logger golog.Logger
+	logger logging.Logger
 }
 
 func (b *boat) MoveStraight(ctx context.Context, distanceMm int, mmPerSec float64, extra map[string]interface{}) error {
@@ -254,7 +254,7 @@ func computeNextPower(
 	state *boatState,
 	linearVelocity r3.Vector,
 	angularVelocity spatialmath.AngularVelocity,
-	logger golog.Logger) (r3.Vector, r3.Vector) {
+	logger logging.Logger) (r3.Vector, r3.Vector) {
 
 	return r3.Vector{0, state.linearPID.Control(state.velocityLinearGoal.Y, linearVelocity.Y, pidLoopTime), 0},
 		r3.Vector{0, 0, state.angularPID.Control(state.velocityAngularGoal.Z, angularVelocity.Z, pidLoopTime)}
@@ -325,8 +325,14 @@ func (b *boat) Stop(ctx context.Context, extra map[string]interface{}) error {
 	return err
 }
 
-func (b *boat) Width(ctx context.Context) (int, error) {
-	return int(b.cfg.WidthMM), nil
+func (b *boat) Properties(ctx context.Context, extra map[string]interface{}) (base.Properties, error) {
+	return base.Properties{
+		WidthMeters: b.cfg.WidthMM / 1000,
+	}, nil
+}
+
+func (b *boat) Geometries(ctx context.Context, extra map[string]interface{}) ([]spatialmath.Geometry, error) {
+	return nil, nil
 }
 
 func (b *boat) IsMoving(ctx context.Context) (bool, error) {
