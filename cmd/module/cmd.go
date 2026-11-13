@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"go.viam.com/rdk/components/base"
+	"go.viam.com/rdk/components/motor"
 	"go.viam.com/rdk/module"
 
 	"github.com/erh/viamboatbase"
@@ -25,6 +26,11 @@ func realMain() error {
 	}
 
 	err = myMod.AddModelFromRegistry(ctx, base.API, viamboatbase.Model)
+	if err != nil {
+		return err
+	}
+
+	err = myMod.AddModelFromRegistry(ctx, motor.API, viamboatbase.ESCModel)
 	if err != nil {
 		return err
 	}

@@ -3,6 +3,7 @@ module github.com/erh/viamboatbase
 go 1.26.10
 
 require (
+	github.com/erh/vmodutils v0.4.7
 	github.com/go-nlopt/nlopt v0.0.0-20230219125344-443d3362dcb5
 	github.com/golang/geo v0.0.0-20230421003525-6adc56603217
 	go.uber.org/multierr v1.11.0

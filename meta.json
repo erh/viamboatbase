@@ -6,8 +6,19 @@
   "models": [
     {
         "api": "rdk:component:base",
-        "model": "erh:base:boat"
+        "model": "erh:boatbase:boat"
+    },
+    {
+        "api": "rdk:component:motor",
+        "model": "erh:boatbase:esc"
     }
   ],
-  "entrypoint": "viamboatbase"
+  "entrypoint": "viamboatbase",
+  "first_run": "first_run.sh",
+  "build": {
+    "setup": "make setup",
+    "build": "make module",
+    "path": "module.tar.gz",
+    "arch": ["linux/arm64", "linux/amd64"]
+  }
 }
