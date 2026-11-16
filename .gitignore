@@ -24,3 +24,5 @@ go.work
 
 viamboatbase
 module.tar.gz
+.VIAM_RELOAD_ARCHIVE.tar.gz
+

@@ -45,6 +45,7 @@ func createBoat(deps resource.Dependencies, conf resource.Config, logger logging
 	theBoat := &boat{
 		Named:  conf.ResourceName().AsNamed(),
 		cfg:    newConf,
+		opMgr:  operation.NewSingleOperationManager(),
 		logger: logger,
 	}
 
@@ -96,7 +97,7 @@ type boat struct {
 	motors         []motor.Motor
 	movementSensor movementsensor.MovementSensor
 
-	opMgr operation.SingleOperationManager
+	opMgr *operation.SingleOperationManager
 
 	state      boatState
 	stateMutex sync.Mutex
