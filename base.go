@@ -108,6 +108,13 @@ type boat struct {
 
 	opMgr *operation.SingleOperationManager
 
+	// Used only by the control loop goroutine: whether the movement sensor
+	// reports angular velocity (re-checked every propertiesRefreshInterval),
+	// and the compass-derived turn rate that stands in when it doesn't.
+	angularVelocitySupported bool
+	propertiesCheckedAt      time.Time
+	compassRate              compassTurnRate
+
 	state      boatState
 	stateMutex sync.Mutex
 
@@ -227,6 +234,8 @@ func (b *boat) velocityThreadLoop(ctx context.Context) error {
 		return err
 	}
 
+	av = b.turnRate(ctx, time.Now(), av, heading)
+
 	// ------
 
 	b.stateMutex.Lock()
@@ -261,6 +270,32 @@ func (b *boat) velocityThreadLoop(ctx context.Context) error {
 		return nil
 	}
 	return b.setMotorPowers(ctx, power)
+}
+
+// turnRate is the angular velocity the turn-rate PID should work from: the
+// movement sensor's own when it reports one, otherwise an estimate from how
+// the compass heading is changing. The estimate is kept warm either way, so
+// it is ready the moment it is needed.
+func (b *boat) turnRate(
+	ctx context.Context, now time.Time, reported spatialmath.AngularVelocity, heading float64,
+) spatialmath.AngularVelocity {
+	estimate := b.compassRate.add(now, heading)
+
+	if b.propertiesCheckedAt.IsZero() || now.Sub(b.propertiesCheckedAt) >= propertiesRefreshInterval {
+		b.propertiesCheckedAt = now
+		props, err := b.movementSensor.Properties(ctx, nil)
+		supported := err == nil && props != nil && props.AngularVelocitySupported
+		b.angularVelocitySupported = supported
+		if !supported {
+			b.logger.Debugf("movement sensor reports no angular velocity; estimating turn rate from the compass")
+		}
+	}
+
+	if b.angularVelocitySupported {
+		return reported
+	}
+	reported.Z = estimate
+	return reported
 }
 
 // normalizeHeading wraps a compass heading into [0, 360).
