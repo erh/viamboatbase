@@ -202,12 +202,20 @@ func (b *boat) startVelocityThreadInLock() error {
 		defer b.waitGroup.Done()
 
 		for {
-			utils.SelectContextOrWait(ctx, pidLoopTime)
+			// Exit on the context itself, not on the error a pass returns.
+			// A sensor call made after cancellation fails with a gRPC
+			// "Canceled" status, which is not context.Canceled, so checking
+			// the error alone left this loop spinning forever: Close never
+			// returned, the module never let go of the base, and the next
+			// build failed with "resource already exists".
+			if !utils.SelectContextOrWait(ctx, pidLoopTime) {
+				return
+			}
 			err := b.velocityThreadLoop(ctx)
+			if ctx.Err() != nil {
+				return
+			}
 			if err != nil {
-				if errors.Is(err, context.Canceled) {
-					return
-				}
 				b.logger.Warn(err)
 			}
 		}

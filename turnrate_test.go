@@ -7,8 +7,11 @@ import (
 
 	"go.viam.com/rdk/components/movementsensor"
 	"go.viam.com/rdk/logging"
+	"go.viam.com/rdk/operation"
 	"go.viam.com/rdk/spatialmath"
 	"go.viam.com/test"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestCompassTurnRate(t *testing.T) {
@@ -89,4 +92,36 @@ func TestTurnRateFallsBackToCompass(t *testing.T) {
 	later := int(propertiesRefreshInterval/time.Millisecond) + 100
 	av = b.turnRate(ctx, at(later), spatialmath.AngularVelocity{Z: 7}, 0)
 	test.That(t, av.Z, test.ShouldEqual, 7)
+}
+
+// canceledSensor fails every read the way a sensor in another module does
+// once the caller's context is canceled: with a gRPC status, not
+// context.Canceled.
+type canceledSensor struct {
+	movementsensor.MovementSensor
+}
+
+func (canceledSensor) AngularVelocity(ctx context.Context, extra map[string]interface{}) (spatialmath.AngularVelocity, error) {
+	return spatialmath.AngularVelocity{}, status.Error(codes.Canceled, "context canceled")
+}
+
+func TestCloseStopsControlLoop(t *testing.T) {
+	b := &boat{
+		movementSensor: canceledSensor{},
+		logger:         logging.NewTestLogger(t),
+		opMgr:          operation.NewSingleOperationManager(),
+	}
+	b.stateMutex.Lock()
+	err := b.startVelocityThreadInLock()
+	b.stateMutex.Unlock()
+	test.That(t, err, test.ShouldBeNil)
+
+	done := make(chan error, 1)
+	go func() { done <- b.Close(context.Background()) }()
+	select {
+	case err := <-done:
+		test.That(t, err, test.ShouldBeNil)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return: the control loop is still running")
+	}
 }
