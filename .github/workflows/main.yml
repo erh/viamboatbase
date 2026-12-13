@@ -1,18 +1,53 @@
+# Tests on every push and pull request. A version tag also cross-compiles the
+# module for each platform and uploads it to the Viam registry.
+#
+# The build runs here rather than in Viam cloud build so the Go build cache
+# carries over between runs. Tag runs can only read caches saved from the
+# default branch, which is why pushes to main build too.
 on:
   push:
+    branches: [main]
     tags:
       - "[0-9]+.[0-9]+.[0-9]+"
       - "[0-9]+.[0-9]+.[0-9]+-rc[0-9]+"
+  pull_request:
 
 jobs:
-  publish:
+  test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
-      - uses: viamrobotics/build-action@v1
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
         with:
-          # note: you can replace this line with 'version: ""' if you want to test the build process without deploying
+          go-version-file: go.mod
+      - run: make test
+
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [arm64, amd64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # setup-go's own cache is shared by every job with the same go.sum, so
+      # the per-arch build output gets a cache of its own.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ matrix.arch }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-build-${{ matrix.arch }}-${{ hashFiles('go.sum') }}-
+            go-build-${{ matrix.arch }}-
+      - run: GOOS=linux GOARCH=${{ matrix.arch }} make module
+      - if: startsWith(github.ref, 'refs/tags/')
+        uses: viamrobotics/upload-module@v1
+        with:
+          meta-path: meta.json
+          module-path: module.tar.gz
+          platform: linux/${{ matrix.arch }}
           version: ${{ github.ref_name }}
-          ref: ${{ github.sha }}
           key-id: ${{ secrets.viam_key_id }}
           key-value: ${{ secrets.viam_key_value }}
