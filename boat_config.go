@@ -4,9 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/go-nlopt/nlopt"
 	"github.com/golang/geo/r3"
-	"go.uber.org/multierr"
 	"gonum.org/v1/gonum/mat"
 
 	"go.viam.com/utils"
@@ -138,45 +136,62 @@ func (cfg *Config) ComputePowerOutput(powers []float64) motorWeights {
 //	note only z is relevant here
 func (cfg *Config) ComputePower(linear, angular r3.Vector) ([]float64, error) {
 	goal := cfg.computeGoal(linear, angular)
-	numMotrs := uint(len(cfg.Motors))
-	opt, err := nlopt.NewNLopt(nlopt.GN_DIRECT, numMotrs)
-	if err != nil {
-		return nil, err
-	}
-	defer opt.Destroy()
+	return solvePowers(cfg.weights(), goal), nil
+}
 
-	mins := []float64{}
-	maxs := []float64{}
+const (
+	solveMaxIterations = 5000
+	// solveTolerance stops the solver once no motor's power moved by more
+	// than this in an iteration.
+	solveTolerance = 1e-9
+)
 
-	for range cfg.Motors {
-		mins = append(mins, -1)
-		maxs = append(maxs, 1)
-	}
-
-	err = multierr.Combine(
-		opt.SetLowerBounds(mins),
-		opt.SetUpperBounds(maxs),
-
-		opt.SetStopVal(.002),
-		opt.SetMaxTime(.25),
-	)
-	if err != nil {
-		return nil, err
+// solvePowers finds the power in [-1, 1] for each motor whose combined thrust
+// is closest (least squares) to goal. It is a small convex problem (three
+// equations, one unknown per motor, box bounds), solved by projected gradient
+// descent from zero. Starting from zero matters: among the power settings
+// that meet the goal equally well, it lands on the one that uses the motors
+// least, so motors that don't help stay off.
+func solvePowers(weights []motorWeights, goal motorWeights) []float64 {
+	n := len(weights)
+	powers := make([]float64, n)
+	if n == 0 {
+		return powers
 	}
 
-	myfunc := func(x, gradient []float64) float64 {
-		total := cfg.ComputePowerOutput(x)
-		return total.diff(goal)
+	// The gradient's Lipschitz constant is the largest eigenvalue of WᵀW,
+	// which the squared Frobenius norm bounds from above.
+	lipschitz := 0.0
+	for _, w := range weights {
+		lipschitz += w.linearX*w.linearX + w.linearY*w.linearY + w.angular*w.angular
 	}
+	if lipschitz == 0 {
+		return powers
+	}
+	step := 1 / lipschitz
 
-	err = opt.SetMinObjective(myfunc)
-	if err != nil {
-		return nil, err
-	}
-	powers, _, err := opt.Optimize(make([]float64, numMotrs))
-	if err != nil {
-		return nil, err
-	}
+	for iter := 0; iter < solveMaxIterations; iter++ {
+		// residual = W·powers - goal
+		var rx, ry, ra float64
+		for i, w := range weights {
+			rx += w.linearX * powers[i]
+			ry += w.linearY * powers[i]
+			ra += w.angular * powers[i]
+		}
+		rx -= goal.linearX
+		ry -= goal.linearY
+		ra -= goal.angular
 
-	return powers, nil
+		moved := 0.0
+		for i, w := range weights {
+			grad := w.linearX*rx + w.linearY*ry + w.angular*ra
+			next := math.Max(-1, math.Min(1, powers[i]-step*grad))
+			moved = math.Max(moved, math.Abs(next-powers[i]))
+			powers[i] = next
+		}
+		if moved < solveTolerance {
+			break
+		}
+	}
+	return powers
 }
