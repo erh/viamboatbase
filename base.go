@@ -23,7 +23,10 @@ import (
 
 var Model = Family.WithModel("boat")
 
-const pidLoopTime = time.Millisecond * 500
+// pidLoopTime is the period of the velocity/heading control loop. At 500 ms
+// the turn-rate loop lagged a small boat badly enough to oscillate; the power
+// solve is microseconds, so the loop can afford to run at 10 Hz.
+const pidLoopTime = time.Millisecond * 100
 
 func init() {
 	boatComp := resource.Registration[base.Base, *Config]{
@@ -49,8 +52,10 @@ func createBoat(deps resource.Dependencies, conf resource.Config, logger logging
 		logger: logger,
 	}
 
-	theBoat.state.angularPID.setDefaults()
+	theBoat.state.angularPID.setAngularDefaults()
+	theBoat.state.angularPID.apply(newConf.AngularPID)
 	theBoat.state.linearPID.setDefaults()
+	theBoat.state.linearPID.apply(newConf.LinearPID)
 
 	for _, mc := range newConf.Motors {
 		m, err := motor.FromDependencies(deps, mc.Name)
@@ -237,7 +242,7 @@ func (b *boat) velocityThreadLoop(ctx context.Context) error {
 		linear, angular = computeNextPower(&b.state, lv, av, b.logger)
 	} else if b.state.controlState == controlHeading {
 		updateVelocityGoalForHeading(&b.state, heading)
-		b.logger.Infof("heading control compass: %v goal: %v angular z: %v", heading, b.state.compassGoal, b.state.velocityAngularGoal.Z)
+		b.logger.Debugf("heading control compass: %v goal: %v angular z: %v", heading, b.state.compassGoal, b.state.velocityAngularGoal.Z)
 		linear, angular = computeNextPower(&b.state, lv, av, b.logger)
 	}
 

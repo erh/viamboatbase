@@ -13,7 +13,7 @@ func TestComputeNextPower(t *testing.T) {
 	state := &boatState{
 		velocityAngularGoal: r3.Vector{Z: 5},
 	}
-	state.angularPID.setDefaults()
+	state.angularPID.setAngularDefaults()
 	state.linearPID.setDefaults()
 
 	_, a := computeNextPower(
@@ -22,7 +22,8 @@ func TestComputeNextPower(t *testing.T) {
 		spatialmath.AngularVelocity{},
 		nil,
 	)
-	test.That(t, a.Z, test.ShouldAlmostEqual, .588, .01)
+	// p .01*5 + i .03*5*.1s + d .0001*5/.1s
+	test.That(t, a.Z, test.ShouldAlmostEqual, .07, .001)
 }
 
 func TestComputeNextPowerLinearUnits(t *testing.T) {
@@ -99,4 +100,45 @@ func TestPIDIntegralIsBounded(t *testing.T) {
 		pid.Control(100, 0, pidLoopTime)
 	}
 	test.That(t, pid.integral*pid.integralGain, test.ShouldAlmostEqual, pid.maxOutput)
+}
+
+func TestPIDConfigOverrides(t *testing.T) {
+	pid := pidState{}
+	pid.setAngularDefaults()
+	test.That(t, pid.proportionalGain, test.ShouldEqual, .01)
+	test.That(t, pid.integralGain, test.ShouldEqual, .03)
+
+	pid.apply(nil)
+	test.That(t, pid.proportionalGain, test.ShouldEqual, .01)
+
+	// a zero gain keeps its default
+	pid.apply(&PIDConfig{P: .02})
+	test.That(t, pid.proportionalGain, test.ShouldEqual, .02)
+	test.That(t, pid.integralGain, test.ShouldEqual, .03)
+
+	cfg := Config{LengthMM: 1, WidthMM: 1, AngularPID: &PIDConfig{P: -1}}
+	_, _, err := cfg.Validate("boat")
+	test.That(t, err, test.ShouldNotBeNil)
+}
+
+// A twin-stern boat asked for full ahead and a hard turn can't do both. It
+// should give up some speed to keep steering, not hold full ahead.
+func TestComputePowerKeepsSteeringAtFullThrottle(t *testing.T) {
+	cfg := Config{Motors: []MotorConfig{
+		{Name: "port", XOffsetMM: -230, YOffsetMM: -450, Weight: 1},
+		{Name: "starboard", XOffsetMM: 230, YOffsetMM: -450, Weight: 1},
+	}, LengthMM: 1016, WidthMM: 610}
+
+	// full ahead, hard to port (counter-clockwise): starboard stays on, port
+	// backs right off
+	p, err := cfg.ComputePower(r3.Vector{Y: 1}, r3.Vector{Z: 1})
+	test.That(t, err, test.ShouldBeNil)
+	test.That(t, p[1], test.ShouldAlmostEqual, 1, .01)
+	test.That(t, p[0], test.ShouldAlmostEqual, 0, .01)
+
+	// goals the motors can meet are met exactly
+	p, err = cfg.ComputePower(r3.Vector{Y: .5}, r3.Vector{Z: -.25})
+	test.That(t, err, test.ShouldBeNil)
+	test.That(t, p[0], test.ShouldAlmostEqual, .75, .01)
+	test.That(t, p[1], test.ShouldAlmostEqual, .25, .01)
 }

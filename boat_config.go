@@ -15,6 +15,19 @@ type Config struct {
 	LengthMM       float64 `json:"length_mm"`
 	WidthMM        float64 `json:"width_mm"`
 	MovementSensor string  `json:"movement_sensor"`
+
+	// AngularPID and LinearPID override the default gains of the loops that
+	// SetVelocity and Spin run: turn rate in deg/s and forward speed in m/s,
+	// each producing a power in [-1, 1]. A gain left at zero keeps its default.
+	AngularPID *PIDConfig `json:"angular_pid,omitempty"`
+	LinearPID  *PIDConfig `json:"linear_pid,omitempty"`
+}
+
+// PIDConfig is a set of PID gains.
+type PIDConfig struct {
+	P float64 `json:"p"`
+	I float64 `json:"i"`
+	D float64 `json:"d"`
 }
 
 func (cfg *Config) Validate(path string) ([]string, []string, error) {
@@ -24,6 +37,12 @@ func (cfg *Config) Validate(path string) ([]string, []string, error) {
 
 	if cfg.LengthMM <= 0 {
 		return nil, nil, utils.NewConfigValidationFieldRequiredError(path, "length_mm")
+	}
+
+	for name, pid := range map[string]*PIDConfig{"angular_pid": cfg.AngularPID, "linear_pid": cfg.LinearPID} {
+		if pid != nil && (pid.P < 0 || pid.I < 0 || pid.D < 0) {
+			return nil, nil, fmt.Errorf("%s: %s gains must not be negative", path, name)
+		}
 	}
 
 	var deps []string
@@ -136,7 +155,30 @@ func (cfg *Config) ComputePowerOutput(powers []float64) motorWeights {
 //	note only z is relevant here
 func (cfg *Config) ComputePower(linear, angular r3.Vector) ([]float64, error) {
 	goal := cfg.computeGoal(linear, angular)
-	return solvePowers(cfg.weights(), goal), nil
+
+	// Solve in "fraction of what the boat can do" on each axis rather than in
+	// raw weights. A motor's turning weight is small next to its thrust
+	// weight, so in raw units a goal the motors can't fully meet (full ahead
+	// and a turn) was settled almost entirely in favor of thrust, and the
+	// boat lost its steering exactly when it was going fastest.
+	max := cfg.maxWeights()
+	scale := func(w motorWeights) motorWeights {
+		if max.linearX > 0 {
+			w.linearX /= max.linearX
+		}
+		if max.linearY > 0 {
+			w.linearY /= max.linearY
+		}
+		if max.angular > 0 {
+			w.angular /= max.angular
+		}
+		return w
+	}
+	weights := cfg.weights()
+	for i := range weights {
+		weights[i] = scale(weights[i])
+	}
+	return solvePowers(weights, scale(goal)), nil
 }
 
 const (

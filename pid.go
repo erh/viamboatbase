@@ -17,6 +17,7 @@ type pidState struct {
 	previousError float64
 }
 
+// setDefaults sets the forward-speed gains: power per m/s of speed error.
 func (pid *pidState) setDefaults() {
 	pid.proportionalGain = 0.08
 	pid.integralGain = 0.075
@@ -24,6 +25,33 @@ func (pid *pidState) setDefaults() {
 
 	pid.minOutput = -1
 	pid.maxOutput = 1
+}
+
+// setAngularDefaults sets the turn-rate gains: power per deg/s of rate error.
+// They are much lower than the speed gains because the error is in degrees:
+// a small twin-motor boat can spin at 100 deg/s or more on full differential
+// thrust, so 0.08 per deg/s is a loop gain near 10 and the boat hunts from
+// side to side. Mostly integral, so the turn rate is reached smoothly.
+func (pid *pidState) setAngularDefaults() {
+	pid.setDefaults()
+	pid.proportionalGain = 0.01
+	pid.integralGain = 0.03
+}
+
+// apply overrides the gains with the nonzero ones in cfg.
+func (pid *pidState) apply(cfg *PIDConfig) {
+	if cfg == nil {
+		return
+	}
+	if cfg.P > 0 {
+		pid.proportionalGain = cfg.P
+	}
+	if cfg.I > 0 {
+		pid.integralGain = cfg.I
+	}
+	if cfg.D > 0 {
+		pid.derivativeGain = cfg.D
+	}
 }
 
 // reset clears the accumulated state, keeping the gains.
