@@ -32,21 +32,18 @@ func (mc *MotorConfig) computeWeights(radius float64) motorWeights {
 	x := math.Sin(utils.DegToRad(mc.AngleDegrees)) * mc.Weight
 	y := math.Cos(utils.DegToRad(mc.AngleDegrees)) * mc.Weight
 
-	angleFromCenter := 0.0
-	if mc.YOffsetMM == 0 {
-		if mc.XOffsetMM > 0 {
-			angleFromCenter = 90
-		} else if mc.XOffsetMM < 0 {
-			angleFromCenter = -90
-		}
-	} else {
-		angleFromCenter = utils.RadToDeg(math.Atan(mc.XOffsetMM / mc.YOffsetMM))
-	}
+	// Bearing of the motor from the center of mass: 0 is dead ahead, 90 is to
+	// starboard. Atan2 keeps the sign right for motors behind the center
+	// (negative y); a plain Atan(x/y) mirrors them, which reverses the turn
+	// direction of a stern-mounted pair.
+	angleFromCenter := utils.RadToDeg(math.Atan2(mc.XOffsetMM, mc.YOffsetMM))
 
 	percentDistanceFromCenterOfMass := math.Hypot(mc.XOffsetMM, mc.YOffsetMM) / radius
 
 	angleOffset := mc.AngleDegrees - angleFromCenter
 
+	// angular is positive when the motor's forward thrust turns the boat
+	// counter-clockwise (to port), as the base API defines positive angular Z.
 	return motorWeights{
 		linearX: x,
 		linearY: y,

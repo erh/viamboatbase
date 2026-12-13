@@ -26,6 +26,12 @@ func (pid *pidState) setDefaults() {
 	pid.maxOutput = 1
 }
 
+// reset clears the accumulated state, keeping the gains.
+func (pid *pidState) reset() {
+	pid.integral = 0
+	pid.previousError = 0
+}
+
 func (pid *pidState) Control(target, current float64, timeSinceLastCall time.Duration) float64 {
 
 	error := target - current
@@ -33,6 +39,17 @@ func (pid *pidState) Control(target, current float64, timeSinceLastCall time.Dur
 	p := pid.proportionalGain * error
 
 	pid.integral += error * timeSinceLastCall.Seconds()
+	// Anti-windup: the integral term alone never asks for more than full
+	// output, so a goal that can't be reached doesn't bank up error that then
+	// has to be unwound.
+	if pid.integralGain > 0 {
+		if lim := pid.maxOutput / pid.integralGain; pid.maxOutput != 0 && pid.integral > lim {
+			pid.integral = lim
+		}
+		if lim := pid.minOutput / pid.integralGain; pid.minOutput != 0 && pid.integral < lim {
+			pid.integral = lim
+		}
+	}
 	i := pid.integralGain * pid.integral
 
 	d := pid.derivativeGain * (error - pid.previousError) / timeSinceLastCall.Seconds()

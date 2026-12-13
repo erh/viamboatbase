@@ -87,6 +87,10 @@ type boatState struct {
 
 	compassGoal  float64
 	spinVelocity float64
+
+	// generation is bumped by Stop and SetPower, so a control-loop pass that
+	// was already computing when they ran doesn't power the motors afterwards.
+	generation int
 }
 
 type boat struct {
@@ -117,7 +121,10 @@ func (b *boat) MoveStraight(ctx context.Context, distanceMm int, mmPerSec float6
 	if err != nil {
 		return err
 	}
-	s := time.Duration(float64(time.Millisecond) * math.Abs(float64(distanceMm)))
+	if mmPerSec == 0 {
+		return b.Stop(ctx, nil)
+	}
+	s := time.Duration(float64(time.Second) * float64(distanceMm) / math.Abs(mmPerSec))
 	utils.SelectContextOrWait(ctx, s)
 	return b.Stop(ctx, nil)
 }
@@ -132,7 +139,9 @@ func (b *boat) Spin(ctx context.Context, angleDeg, degsPerSec float64, extra map
 		return err
 	}
 
-	goal := compass + angleDeg
+	// A positive angle is counter-clockwise (to port), which lowers the
+	// compass heading.
+	goal := normalizeHeading(compass - angleDeg)
 
 	b.logger.Infof("Spin angleDeg: %v degsPerSec: %v compass: %v goal: %v", angleDeg, degsPerSec, compass, goal)
 	_, done := b.opMgr.New(ctx)
@@ -143,7 +152,7 @@ func (b *boat) Spin(ctx context.Context, angleDeg, degsPerSec float64, extra map
 	b.state.controlState = controlHeading
 	b.state.compassGoal = goal
 	b.state.velocityLinearGoal = r3.Vector{}
-	b.state.spinVelocity = degsPerSec
+	b.state.spinVelocity = math.Abs(degsPerSec)
 	b.state.velocityAngularGoal = r3.Vector{0, 0, 0}
 
 	err = b.startVelocityThreadInLock()
@@ -222,6 +231,7 @@ func (b *boat) velocityThreadLoop(ctx context.Context) error {
 	}
 
 	var linear, angular r3.Vector
+	generation := b.state.generation
 
 	if b.state.controlState == controlVelocity {
 		linear, angular = computeNextPower(&b.state, lv, av, b.logger)
@@ -233,11 +243,38 @@ func (b *boat) velocityThreadLoop(ctx context.Context) error {
 
 	b.stateMutex.Unlock()
 
-	return b.setPowerInternal(ctx, linear, angular)
+	power, err := b.cfg.ComputePower(linear, angular)
+	if err != nil {
+		return err
+	}
+
+	// Hold the lock while powering the motors so Stop can't land in between
+	// and then be overridden by this pass.
+	b.stateMutex.Lock()
+	defer b.stateMutex.Unlock()
+	if b.state.generation != generation || b.state.controlState == controlNone {
+		return nil
+	}
+	return b.setMotorPowers(ctx, power)
 }
 
+// normalizeHeading wraps a compass heading into [0, 360).
+func normalizeHeading(deg float64) float64 {
+	deg = math.Mod(deg, 360)
+	if deg < 0 {
+		deg += 360
+	}
+	return deg
+}
+
+// updateVelocityGoalForHeading sets the turn rate that brings heading onto the
+// compass goal the short way. Positive Z is counter-clockwise, which lowers
+// the heading.
 func updateVelocityGoalForHeading(state *boatState, heading float64) {
-	diff := heading - state.compassGoal
+	diff := normalizeHeading(heading - state.compassGoal)
+	if diff > 180 {
+		diff -= 360
+	}
 	if diff < -5 {
 		state.velocityAngularGoal.Z = -1 * state.spinVelocity
 	} else if diff > 5 {
@@ -257,7 +294,8 @@ func computeNextPower(
 	angularVelocity spatialmath.AngularVelocity,
 	logger logging.Logger) (r3.Vector, r3.Vector) {
 
-	return r3.Vector{0, state.linearPID.Control(state.velocityLinearGoal.Y, linearVelocity.Y, pidLoopTime), 0},
+	// The velocity goal is in mm/s (base API); the movement sensor reports m/s.
+	return r3.Vector{0, state.linearPID.Control(state.velocityLinearGoal.Y/1000, linearVelocity.Y, pidLoopTime), 0},
 		r3.Vector{0, 0, state.angularPID.Control(state.velocityAngularGoal.Z, angularVelocity.Z, pidLoopTime)}
 }
 
@@ -287,7 +325,7 @@ func (b *boat) SetPower(ctx context.Context, linear, angular r3.Vector, extra ma
 	defer done()
 
 	b.stateMutex.Lock()
-	b.state.controlState = controlNone
+	b.stopControlInLock()
 	b.stateMutex.Unlock()
 
 	return b.setPowerInternal(ctx, linear, angular)
@@ -312,10 +350,39 @@ func (b *boat) setPowerInternal(ctx context.Context, linear, angular r3.Vector) 
 	return nil
 }
 
-func (b *boat) Stop(ctx context.Context, extra map[string]interface{}) error {
-	b.stateMutex.Lock()
+// setMotorPowers powers the motors from the control loop. The caller holds
+// stateMutex, so on failure the motors are stopped directly rather than
+// through Stop.
+func (b *boat) setMotorPowers(ctx context.Context, power []float64) error {
+	for idx, p := range power {
+		if err := b.motors[idx].SetPower(ctx, p, nil); err != nil {
+			b.stopControlInLock()
+			for _, m := range b.motors {
+				err = multierr.Combine(err, m.Stop(ctx, nil))
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// stopControlInLock takes the control loop off the motors and forgets what the
+// PIDs had built up, so the next SetVelocity or Spin starts clean.
+func (b *boat) stopControlInLock() {
+	b.state.controlState = controlNone
+	b.state.generation++
 	b.state.velocityLinearGoal = r3.Vector{}
 	b.state.velocityAngularGoal = r3.Vector{}
+	b.state.angularPID.reset()
+	b.state.linearPID.reset()
+}
+
+func (b *boat) Stop(ctx context.Context, extra map[string]interface{}) error {
+	// Take the control loop off the motors first: zeroing the goals alone
+	// leaves it running, and it would power the motors again on its next pass
+	// (from the PIDs' built-up integral, or from a Spin's heading goal).
+	b.stateMutex.Lock()
+	b.stopControlInLock()
 	b.stateMutex.Unlock()
 
 	b.opMgr.CancelRunning(ctx)
