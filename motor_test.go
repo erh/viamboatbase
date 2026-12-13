@@ -66,7 +66,33 @@ func TestMotorWeights(t *testing.T) {
 				AngleDegrees: 90,
 				Weight:       1,
 			},
+			// a stern thruster pushing to starboard swings the bow to port:
+			// counter-clockwise, positive
+			motorWeights{1, 0, 1},
+		},
+		{
+			// the same thruster at the bow swings the bow to starboard
+			MotorConfig{
+				XOffsetMM:    0,
+				YOffsetMM:    10,
+				AngleDegrees: 90,
+				Weight:       1,
+			},
 			motorWeights{1, 0, -1},
+		},
+		{
+			// a port motor pushing forward turns the boat clockwise, wherever
+			// it sits fore and aft
+			MotorConfig{XOffsetMM: -6, YOffsetMM: -8, Weight: 1},
+			motorWeights{0, 1, -.6},
+		},
+		{
+			MotorConfig{XOffsetMM: -6, YOffsetMM: 8, Weight: 1},
+			motorWeights{0, 1, -.6},
+		},
+		{
+			MotorConfig{XOffsetMM: 6, YOffsetMM: -8, Weight: 1},
+			motorWeights{0, 1, .6},
 		},
 	}
 

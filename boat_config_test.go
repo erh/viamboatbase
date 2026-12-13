@@ -197,11 +197,12 @@ func TestRoboat4(t *testing.T) {
 	test.That(t, powers[0], test.ShouldAlmostEqual, 1, testTheta)
 	test.That(t, powers[1], test.ShouldAlmostEqual, 1, testTheta)
 
-	// spin
+	// spin: positive angular Z is counter-clockwise (to port), so the
+	// starboard motor pushes forward and the port motor reverses.
 	powers, err = config.ComputePower(r3.Vector{0, 0, 0}, r3.Vector{0, 0, 1})
 	test.That(t, err, test.ShouldBeNil)
 	test.That(t, len(powers), test.ShouldEqual, 2)
-	test.That(t, powers[0], test.ShouldAlmostEqual, 1, .02)
-	test.That(t, powers[1], test.ShouldAlmostEqual, -1, .02)
+	test.That(t, powers[0], test.ShouldAlmostEqual, -1, .02)
+	test.That(t, powers[1], test.ShouldAlmostEqual, 1, .02)
 
 }
